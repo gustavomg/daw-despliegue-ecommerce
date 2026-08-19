@@ -6,3 +6,4 @@ node_modules/
 *.tmp
 .~lock*
 nginx/certs/
+httpd/certs/

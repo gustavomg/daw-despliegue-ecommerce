@@ -17,9 +17,10 @@ escenarios de diagnóstico de errores.
 
 ```
                          ┌───────────────────────┐
-   navegador  ───────▶   │  nginx (puerto 8080)   │
-                         │  frontend estático +   │
-                         │  proxy inverso /api/   │
+   navegador  ───────▶   │  frontal HTTP          │
+                         │  Apache  (puerto 8080) │
+                         │  o Nginx (puerto 8081) │
+                         │  estático + proxy /api/│
                          └──────────┬─────────────┘
                                     │
                                     ▼
@@ -62,10 +63,31 @@ pedido en Postgres con estado `pendiente`, aplica rate limiting) → **cola de R
 | `redis`   | `redis:7-alpine`    | Caché, carrito, cola de pedidos, rate limiting     | — (interno 6379) |
 | `backend` | `node:22-alpine`    | API REST (catálogo, carrito, checkout, pedidos)    | — (interno 3000) |
 | `worker`  | `node:22-alpine`    | Consume la cola de pedidos y los confirma          | — (sin puerto)   |
-| `nginx`   | `nginx:1.27-alpine` | Frontend estático + proxy inverso                 | `HTTP_PORT` (8080) |
+| `apache`  | `httpd:2.4-alpine`  | Frontal HTTP: estático + proxy inverso *(perfil `apache`)* | `HTTP_PORT` (8080) |
+| `nginx`   | `nginx:1.27-alpine` | El mismo papel, con Nginx *(perfil `nginx`)*       | `HTTP_PORT_NGINX` (8081) |
 
-Solo `nginx` publica puerto al host: todo lo demás vive dentro de la red interna
+Solo el frontal HTTP publica puerto al host: todo lo demás vive dentro de la red interna
 `shoplite_net` y se accede a través del proxy inverso.
+
+### Dos frontales para la misma aplicación
+
+ShopLite trae **dos implementaciones del frontal HTTP** que hacen exactamente lo mismo con
+configuraciones muy distintas: `httpd/shoplite.conf` y `nginx/nginx.conf`. Se eligen con
+`COMPOSE_PROFILES` en el `.env`:
+
+| `COMPOSE_PROFILES` | Qué levanta | Dónde responde |
+|--------------------|-------------|----------------|
+| `apache` *(por defecto)* | solo el frontal Apache | `http://localhost:8080/` |
+| `nginx`                  | solo el frontal Nginx  | `http://localhost:8081/` |
+| `apache,nginx`           | los dos a la vez, sobre el mismo backend | 8080 y 8081 |
+
+La tercera opción es la interesante para la UT2: permite comparar los dos servidores
+—cabeceras devueltas, registros, comportamiento ante un backend caído, resultados de una
+medición con `ab`— sin cambiar nada por debajo.
+
+> **Aviso.** Si `COMPOSE_PROFILES` no está definido no se levanta ningún frontal. Los
+> contenedores de datos arrancan con normalidad y el navegador no responde, sin ningún
+> mensaje de error que lo explique. Si te ocurre, revisa el `.env`.
 
 ## Arranque rápido
 
@@ -99,7 +121,8 @@ PROYECTO_ECOMMERCE/
 │   ├── src/             Código fuente modular (config, db, redis, cache, cart, queue...)
 │   └── sql/init.sql     Esquema + datos de ejemplo (seed) de PostgreSQL
 ├── frontend/            Catálogo, carrito, checkout y confirmación (HTML/CSS/JS)
-├── nginx/                Imagen Nginx a medida (estático + proxy inverso)
+├── httpd/                Imagen Apache a medida (estático + proxy inverso) — frontal por defecto
+├── nginx/                Imagen Nginx a medida, el mismo papel resuelto con Nginx
 ├── documentacion/        Guía de despliegue y ejercicios (.docx)
 ├── docker-compose.yml
 └── .env.example

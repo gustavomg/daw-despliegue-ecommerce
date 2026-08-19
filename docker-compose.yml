@@ -3,7 +3,21 @@
 # "Despliegue de Aplicaciones Web".
 #
 # Servicios: base de datos (Postgres), caché/cola/rate-limit (Redis), backend (API REST),
-# worker (procesa la cola de pedidos pendientes) y nginx (frontend estático + proxy inverso).
+# worker (procesa la cola de pedidos pendientes) y un frontal HTTP (frontend estático +
+# proxy inverso).
+#
+# ── DOS FRONTALES PARA LA MISMA APLICACIÓN ────────────────────────────────────────────
+# ShopLite trae dos implementaciones del frontal, "apache" y "nginx", que hacen exactamente
+# lo mismo con configuraciones muy distintas. Se eligen con COMPOSE_PROFILES en el .env:
+#
+#   COMPOSE_PROFILES=apache          -> solo Apache, en el puerto HTTP_PORT (8080)
+#   COMPOSE_PROFILES=nginx           -> solo Nginx,  en el puerto HTTP_PORT_NGINX (8081)
+#   COMPOSE_PROFILES=apache,nginx    -> los dos a la vez, cada uno en su puerto, para
+#                                       compararlos sobre el MISMO backend
+#
+# El valor por defecto en .env.example es "apache". OJO: si COMPOSE_PROFILES no está
+# definido no se levanta NINGÚN frontal — los contenedores de datos arrancarán con
+# normalidad pero el navegador no responderá. Si te pasa eso, revisa el .env.
 #
 # Uso:
 #   cp .env.example .env      # y ajusta los valores si lo necesitas
@@ -79,9 +93,9 @@ services:
       retries: 3
       start_period: 10s
     networks: [shoplite_net]
-    # Sin "ports": el backend solo es accesible dentro de la red shoplite_net (a través de
-    # nginx). Esto permite "docker compose up -d --scale backend=2" sin choques de puerto
-    # (ver ejercicio 2 de la guía de despliegue).
+    # Sin "ports": el backend solo es accesible dentro de la red shoplite_net (a través del
+    # frontal HTTP). Esto permite "docker compose up -d --scale backend=2" sin choques de
+    # puerto (ver ejercicio 2 de la guía de despliegue).
 
   worker:
     build:
@@ -116,13 +130,39 @@ services:
       disable: true
     networks: [shoplite_net]
 
+  # ── Frontal HTTP (A): Apache ─────────────────────────────────────────────────────────
+  # Es el frontal por defecto de ShopLite. Sirve el frontend estático y hace de proxy
+  # inverso hacia el backend. Su configuración está en httpd/shoplite.conf, escrita para
+  # leerse en paralelo con nginx/nginx.conf: mismo papel, dos idiomas distintos.
+  apache:
+    profiles: ["apache"]
+    build:
+      context: .
+      dockerfile: httpd/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${HTTP_PORT:-8080}:80"
+      # - "${HTTPS_PORT:-443}:443"   # descomenta al activar HTTPS (ver httpd/shoplite.conf)
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks: [shoplite_net]
+    # volumes:
+    #   - ./httpd/certs:/usr/local/apache2/certs:ro   # descomenta al activar HTTPS
+
+  # ── Frontal HTTP (B): Nginx ──────────────────────────────────────────────────────────
+  # La misma función, resuelta con Nginx. Publica en OTRO puerto a propósito, para poder
+  # levantar los dos a la vez (COMPOSE_PROFILES=apache,nginx) y comparar sobre el mismo
+  # backend: cabeceras devueltas, registros, comportamiento ante un backend caído y
+  # resultados de una medición con "ab".
   nginx:
+    profiles: ["nginx"]
     build:
       context: .
       dockerfile: nginx/Dockerfile
     restart: unless-stopped
     ports:
-      - "${HTTP_PORT:-8080}:80"
+      - "${HTTP_PORT_NGINX:-8081}:80"
       # - "${HTTPS_PORT:-443}:443"   # descomenta al activar el bloque HTTPS (ver nginx/nginx.conf)
     depends_on:
       backend:
@@ -130,6 +170,37 @@ services:
     networks: [shoplite_net]
     # volumes:
     #   - ./nginx/certs:/etc/nginx/certs:ro   # descomenta al activar HTTPS (ver nginx/nginx.conf)
+
+  # ── Segundo backend, para el ejercicio de balanceo de la UT2 ─────────────────────────
+  # Copia exacta de "backend" con otro nombre de servicio. Descoméntalo junto con el bloque
+  # de balanceo de httpd/shoplite.conf. Hace falta un nombre distinto, y no
+  # "--scale backend=2", porque cada BalancerMember de Apache es una dirección concreta.
+  # backend2:
+  #   build:
+  #     context: ./backend
+  #     dockerfile: Dockerfile
+  #   restart: unless-stopped
+  #   command: ["node", "src/server.js"]
+  #   environment:
+  #     NODE_ENV: production
+  #     PORT: 3000
+  #     PGHOST: db
+  #     PGPORT: 5432
+  #     PGUSER: ${PGUSER:-shoplite}
+  #     PGPASSWORD: ${PGPASSWORD:-shoplite}
+  #     PGDATABASE: ${PGDATABASE:-shoplite}
+  #     REDIS_URL: redis://redis:6379
+  #     CACHE_TTL_SECONDS: ${CACHE_TTL_SECONDS:-30}
+  #     CACHE_MODO: ${CACHE_MODO:-objeto}
+  #     CART_TTL_SECONDS: ${CART_TTL_SECONDS:-3600}
+  #     RATE_LIMIT_MAX: ${RATE_LIMIT_MAX:-5}
+  #     RATE_LIMIT_WINDOW_SECONDS: ${RATE_LIMIT_WINDOW_SECONDS:-60}
+  #   depends_on:
+  #     db:
+  #       condition: service_healthy
+  #     redis:
+  #       condition: service_healthy
+  #   networks: [shoplite_net]
 
 networks:
   shoplite_net:
