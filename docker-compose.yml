@@ -1,0 +1,139 @@
+# Orquestación de "ShopLite": comercio electrónico simple (catálogo, carrito, checkout
+# y confirmación asíncrona de pedidos) usado como pieza de práctica del módulo
+# "Despliegue de Aplicaciones Web".
+#
+# Servicios: base de datos (Postgres), caché/cola/rate-limit (Redis), backend (API REST),
+# worker (procesa la cola de pedidos pendientes) y nginx (frontend estático + proxy inverso).
+#
+# Uso:
+#   cp .env.example .env      # y ajusta los valores si lo necesitas
+#   docker compose up -d --build
+#   docker compose ps
+#   docker compose logs -f backend worker
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${PGUSER:-shoplite}
+      POSTGRES_PASSWORD: ${PGPASSWORD:-shoplite}
+      POSTGRES_DB: ${PGDATABASE:-shoplite}
+    volumes:
+      - db_data:/var/lib/postgresql/data
+      # Este script se ejecuta automáticamente SOLO la primera vez que se crea el volumen
+      # db_data (crea las tablas y siembra ~10 productos de ejemplo). Si el volumen ya
+      # existe, Postgres lo ignora: para volver a sembrar hay que "docker compose down -v".
+      - ./backend/sql/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PGUSER:-shoplite}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks: [shoplite_net]
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # Sin persistencia en disco (RDB/AOF desactivados): Redis aquí es caché + cola +
+    # contador de rate-limit, no almacenamiento definitivo. Si el contenedor se recrea,
+    # el catálogo se recalcula de Postgres y los carritos/colas se pierden (comportamiento
+    # aceptable para una demo didáctica).
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks: [shoplite_net]
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    command: ["node", "src/server.js"]
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      PGHOST: db
+      PGPORT: 5432
+      PGUSER: ${PGUSER:-shoplite}
+      PGPASSWORD: ${PGPASSWORD:-shoplite}
+      PGDATABASE: ${PGDATABASE:-shoplite}
+      REDIS_URL: redis://redis:6379
+      CACHE_TTL_SECONDS: ${CACHE_TTL_SECONDS:-30}
+      CACHE_MODO: ${CACHE_MODO:-objeto}
+      CART_TTL_SECONDS: ${CART_TTL_SECONDS:-3600}
+      RATE_LIMIT_MAX: ${RATE_LIMIT_MAX:-5}
+      RATE_LIMIT_WINDOW_SECONDS: ${RATE_LIMIT_WINDOW_SECONDS:-60}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    networks: [shoplite_net]
+    # Sin "ports": el backend solo es accesible dentro de la red shoplite_net (a través de
+    # nginx). Esto permite "docker compose up -d --scale backend=2" sin choques de puerto
+    # (ver ejercicio 2 de la guía de despliegue).
+
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    # Misma imagen que "backend" (mismo código, mismas dependencias): lo único que cambia
+    # es el comando de arranque. Ver decisión documentada en README.md.
+    command: ["node", "src/worker.js"]
+    environment:
+      NODE_ENV: production
+      PGHOST: db
+      PGPORT: 5432
+      PGUSER: ${PGUSER:-shoplite}
+      PGPASSWORD: ${PGPASSWORD:-shoplite}
+      PGDATABASE: ${PGDATABASE:-shoplite}
+      REDIS_URL: redis://redis:6379
+      WORKER_POLL_TIMEOUT_SECONDS: ${WORKER_POLL_TIMEOUT_SECONDS:-5}
+      WORKER_MAX_REINTENTOS: ${WORKER_MAX_REINTENTOS:-3}
+      WORKER_RETRY_DELAY_MS: ${WORKER_RETRY_DELAY_MS:-2000}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    # El worker no expone ningún puerto HTTP, así que el HEALTHCHECK heredado de la imagen
+    # (que hace fetch a /api/health) no tiene sentido aquí y siempre fallaría: lo
+    # deshabilitamos explícitamente. Esto es intencionado: es la pieza clave del ejercicio
+    # de diagnóstico "worker caído" (los pedidos se quedan en "pendiente" sin que Docker
+    # marque el contenedor como unhealthy, hay que darse cuenta por otra vía).
+    healthcheck:
+      disable: true
+    networks: [shoplite_net]
+
+  nginx:
+    build:
+      context: .
+      dockerfile: nginx/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${HTTP_PORT:-8080}:80"
+      # - "${HTTPS_PORT:-443}:443"   # descomenta al activar el bloque HTTPS (ver nginx/nginx.conf)
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks: [shoplite_net]
+    # volumes:
+    #   - ./nginx/certs:/etc/nginx/certs:ro   # descomenta al activar HTTPS (ver nginx/nginx.conf)
+
+networks:
+  shoplite_net:
+    driver: bridge
+
+volumes:
+  db_data:

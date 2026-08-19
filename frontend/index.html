@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ShopLite</title>
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <header class="cabecera">
+    <h1>ShopLite</h1>
+    <p>Proyecto de práctica del módulo de Despliegue de Aplicaciones Web</p>
+  </header>
+
+  <main class="layout">
+    <section class="columna-catalogo">
+      <div class="catalogo-header">
+        <h2>Catálogo</h2>
+        <span id="badge-cache" class="badge"></span>
+      </div>
+      <div id="catalogo" class="catalogo"></div>
+    </section>
+
+    <aside class="columna-carrito">
+      <h2>Carrito</h2>
+      <div id="carrito-items" class="carrito-items"></div>
+      <p id="carrito-total" class="carrito-total">Total: 0.00 €</p>
+
+      <form id="form-checkout" class="form-checkout">
+        <label for="input-usuario">Nombre o email del cliente</label>
+        <input id="input-usuario" type="text" required placeholder="ej. maria@example.com" />
+        <button type="submit">Confirmar pedido</button>
+        <p id="checkout-mensaje" class="mensaje"></p>
+      </form>
+    </aside>
+  </main>
+
+  <footer class="pie">
+    <a href="/metrics" target="_blank" rel="noopener">Ver métricas</a>
+    ·
+    <a href="/api/health" target="_blank" rel="noopener">Ver estado (health)</a>
+  </footer>
+
+  <script src="js/api.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
