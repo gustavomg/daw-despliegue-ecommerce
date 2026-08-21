@@ -147,8 +147,9 @@ services:
       backend:
         condition: service_healthy
     networks: [shoplite_net]
-    # volumes:
-    #   - ./httpd/certs:/usr/local/apache2/certs:ro   # descomenta al activar HTTPS
+    # Los certificados NO van aquí como volumen: entran en la imagen mediante un COPY del
+    # httpd/Dockerfile, porque la construcción termina con "httpd -t" y esa comprobación
+    # necesita que el fichero exista. Ver el ejercicio de HTTPS en httpd/shoplite.conf.
 
   # ── Frontal HTTP (B): Nginx ──────────────────────────────────────────────────────────
   # La misma función, resuelta con Nginx. Publica en OTRO puerto a propósito, para poder
@@ -175,32 +176,32 @@ services:
   # Copia exacta de "backend" con otro nombre de servicio. Descoméntalo junto con el bloque
   # de balanceo de httpd/shoplite.conf. Hace falta un nombre distinto, y no
   # "--scale backend=2", porque cada BalancerMember de Apache es una dirección concreta.
-  backend2:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    restart: unless-stopped
-    command: ["node", "src/server.js"]
-    environment:
-      NODE_ENV: production
-      PORT: 3000
-      PGHOST: db
-      PGPORT: 5432
-      PGUSER: ${PGUSER:-shoplite}
-      PGPASSWORD: ${PGPASSWORD:-shoplite}
-      PGDATABASE: ${PGDATABASE:-shoplite}
-      REDIS_URL: redis://redis:6379
-      CACHE_TTL_SECONDS: ${CACHE_TTL_SECONDS:-30}
-      CACHE_MODO: ${CACHE_MODO:-objeto}
-      CART_TTL_SECONDS: ${CART_TTL_SECONDS:-3600}
-      RATE_LIMIT_MAX: ${RATE_LIMIT_MAX:-5}
-      RATE_LIMIT_WINDOW_SECONDS: ${RATE_LIMIT_WINDOW_SECONDS:-60}
-    depends_on:
-      db:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    networks: [shoplite_net]
+  # backend2:
+  #   build:
+  #     context: ./backend
+  #     dockerfile: Dockerfile
+  #   restart: unless-stopped
+  #   command: ["node", "src/server.js"]
+  #   environment:
+  #     NODE_ENV: production
+  #     PORT: 3000
+  #     PGHOST: db
+  #     PGPORT: 5432
+  #     PGUSER: ${PGUSER:-shoplite}
+  #     PGPASSWORD: ${PGPASSWORD:-shoplite}
+  #     PGDATABASE: ${PGDATABASE:-shoplite}
+  #     REDIS_URL: redis://redis:6379
+  #     CACHE_TTL_SECONDS: ${CACHE_TTL_SECONDS:-30}
+  #     CACHE_MODO: ${CACHE_MODO:-objeto}
+  #     CART_TTL_SECONDS: ${CART_TTL_SECONDS:-3600}
+  #     RATE_LIMIT_MAX: ${RATE_LIMIT_MAX:-5}
+  #     RATE_LIMIT_WINDOW_SECONDS: ${RATE_LIMIT_WINDOW_SECONDS:-60}
+  #   depends_on:
+  #     db:
+  #       condition: service_healthy
+  #     redis:
+  #       condition: service_healthy
+  #   networks: [shoplite_net]
 
 networks:
   shoplite_net:

@@ -32,10 +32,35 @@ RUN sed -i \
       -e 's|^#\(LoadModule deflate_module .*\)|\1|' \
       -e 's|^#\(LoadModule filter_module .*\)|\1|' \
       conf/httpd.conf
-# Para el ejercicio de HTTPS de la UT2 hacen falta dos módulos más. Se dejan comentados a
-# propósito: activar TLS en Apache empieza por cargar su módulo, y eso también se aprende.
-#      -e 's|^#\(LoadModule ssl_module .*\)|\1|' \
-#      -e 's|^#\(LoadModule socache_shmcb_module .*\)|\1|' \
+# ── EJERCICIO DE HTTPS (UT2) · paso 1 de 2 en este fichero ─────────────────────────────
+# Para activar TLS hacen falta dos módulos más, y se dejan sin cargar a propósito: en
+# Apache, una directiva NO EXISTE hasta que cargas el módulo que la aporta. Si escribes
+# SSLEngine sin mod_ssl, el servidor ni siquiera arranca; falla al leer la configuración
+# con "Invalid command 'SSLEngine'". Merece la pena provocarlo una vez antes de arreglarlo.
+#
+#   mod_ssl ............. obligatorio: aporta SSLEngine, SSLCertificateFile y compañía.
+#   mod_socache_shmcb ... solo por la línea SSLSessionCache del bloque de httpd/shoplite.conf.
+#
+# Descomenta este RUN COMPLETO (las cuatro líneas, incluida la del final):
+#
+# RUN sed -i \
+#       -e 's|^#\(LoadModule ssl_module .*\)|\1|' \
+#       -e 's|^#\(LoadModule socache_shmcb_module .*\)|\1|' \
+#       conf/httpd.conf
+
+# ── EJERCICIO DE HTTPS (UT2) · paso 2 de 2 en este fichero ─────────────────────────────
+# Los certificados entran EN LA IMAGEN, no como volumen. El motivo es el "RUN httpd -t" del
+# final: comprueba la configuración durante la construcción, y SSLCertificateFile falla si
+# el fichero no existe todavía. Con el certificado dentro, la comprobación sigue sirviendo.
+#
+# Nota honesta: meter un certificado dentro de una imagen NO se hace en producción, porque
+# la clave privada queda en una capa que se puede publicar. Aquí es aceptable porque es
+# autofirmado y solo vale para el aula. En producción se monta en ejecución o se inyecta
+# como secreto, y entonces la comprobación de la construcción hay que hacerla de otra forma.
+#
+# Genera antes los certificados en httpd/certs/ y descomenta esta línea:
+#
+# COPY httpd/certs/ /usr/local/apache2/certs/
 
 # ── Configuración propia ───────────────────────────────────────────────────────────────
 # Se añade como fichero aparte y se incluye al final del httpd.conf de la imagen, en lugar
