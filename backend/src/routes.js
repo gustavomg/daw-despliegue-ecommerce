@@ -1,7 +1,7 @@
 // Rutas REST de la API de ShopLite: catálogo (con caché), carrito, checkout y consulta
 // de pedidos.
+const os = require("os");
 const express = require("express");
-const config = require("./config");
 const db = require("./db");
 const cache = require("./cache");
 const cart = require("./cart");
@@ -16,8 +16,19 @@ const router = express.Router();
 // - Si Postgres no responde: 503 (servicio crítico, sin BD no hay catálogo ni checkout).
 // - Si solo falla Redis: 200 pero status "degradado" (caché/carrito/cola/rate-limit
 //   afectados, pero el proceso sigue vivo y sirviendo lo que puede).
+//
+// El campo "instancia" devuelve el nombre de host del contenedor, que Docker fija al
+// identificador del propio contenedor. Sirve para el ejercicio de balanceo de carga de UT2:
+// al repartir el tráfico entre "backend" y "backend2", este campo va alternando y demuestra
+// que el reparto existe de verdad, sin tener que deducirlo de los registros.
 router.get("/health", async (req, res) => {
-  const estado = { status: "ok", bd: "ok", redis: "ok", timestamp: new Date().toISOString() };
+  const estado = {
+    status: "ok",
+    instancia: os.hostname(),
+    bd: "ok",
+    redis: "ok",
+    timestamp: new Date().toISOString(),
+  };
 
   try {
     await db.comprobarConexion();
@@ -41,39 +52,9 @@ router.get("/health", async (req, res) => {
 });
 
 // --- Catálogo ---
-// Dos implementaciones de la misma caché, seleccionables con CACHE_MODO (ver config.js y
-// el ejercicio 1 de la guía de despliegue). El comportamiento visible es idéntico: lo que
-// cambia es cuánto trabajo se hace en cada acierto.
 router.get("/products", async (req, res) => {
   metrics.incProductRequests();
-  const modo = config.redis.cacheModo;
-  res.set("X-Cache-Modo", modo);
 
-  // Modo "texto": la respuesta se guarda ya serializada y se envía tal cual. Un acierto
-  // de caché no parsea ni vuelve a serializar nada.
-  if (modo === "texto") {
-    const crudo = await cache.getRaw(cache.CACHE_KEY);
-    if (crudo) {
-      metrics.incCacheHit();
-      res.set("X-Cache", "HIT");
-      return res.type("application/json").send(crudo);
-    }
-
-    metrics.incCacheMiss();
-    try {
-      const productos = await db.getAllProducts();
-      const cuerpo = JSON.stringify({ productos });
-      res.set("X-Cache", "MISS");
-      cache.setRaw(cache.CACHE_KEY, cuerpo);
-      return res.type("application/json").send(cuerpo);
-    } catch (err) {
-      console.error("[routes] error consultando el catálogo:", err.message);
-      return res.status(503).json({ error: "No se pudo consultar el catálogo (¿base de datos caída?)" });
-    }
-  }
-
-  // Modo "objeto" (por defecto): se guarda el JSON, se parsea en cada acierto y res.json
-  // lo vuelve a serializar. Es la versión ingenua, la que se compara en el ejercicio.
   const cacheados = await cache.getProducts();
   if (cacheados) {
     metrics.incCacheHit();
@@ -91,35 +72,6 @@ router.get("/products", async (req, res) => {
   } catch (err) {
     console.error("[routes] error consultando el catálogo:", err.message);
     res.status(503).json({ error: "No se pudo consultar el catálogo (¿base de datos caída?)" });
-  }
-});
-
-// --- Resumen agregado del catálogo ---
-// El reverso de GET /products: esta consulta es CARA de calcular (recorre toda la tabla)
-// y BARATA de devolver (una fila por categoría). Es el perfil en el que una caché rinde
-// de verdad. Comparar las dos rutas es uno de los objetivos del ejercicio 1 de la guía.
-// Siempre usa almacenamiento en texto: la respuesta es pequeña y no hay motivo para
-// parsearla y volver a serializarla.
-router.get("/products/resumen", async (req, res) => {
-  metrics.incResumenRequests();
-
-  const crudo = await cache.getRaw(cache.CACHE_KEY_RESUMEN);
-  if (crudo) {
-    metrics.incResumenHit();
-    res.set("X-Cache", "HIT");
-    return res.type("application/json").send(crudo);
-  }
-
-  metrics.incResumenMiss();
-  try {
-    const resumen = await db.getResumenPorCategoria();
-    const cuerpo = JSON.stringify({ resumen });
-    res.set("X-Cache", "MISS");
-    cache.setRaw(cache.CACHE_KEY_RESUMEN, cuerpo);
-    res.type("application/json").send(cuerpo);
-  } catch (err) {
-    console.error("[routes] error calculando el resumen del catálogo:", err.message);
-    res.status(503).json({ error: "No se pudo calcular el resumen del catálogo" });
   }
 });
 
